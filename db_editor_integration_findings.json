@@ -1,0 +1,667 @@
+{
+  "analysis_metadata": {
+    "source_project": "db_editor",
+    "source_path": "C:\\Users\\user\\Desktop\\projects\\db_editor",
+    "target_project": "Jumper",
+    "analysis_date": "2025-12-06",
+    "purpose": "Evaluate db_editor backend for Jumper secrets management platform integration"
+  },
+
+  "existing_capabilities": {
+    "authentication": {
+      "status": "strong",
+      "features": {
+        "oauth_providers": ["google", "github"],
+        "jwt_system": {
+          "access_token_expiration": "60 minutes (configurable)",
+          "refresh_token_expiration": "7 days (configurable)",
+          "refresh_token_rotation": true,
+          "bcrypt_hashing": true,
+          "payload_fields": ["userId", "email", "role", "subscription_tier"]
+        },
+        "session_management": {
+          "device_tracking": true,
+          "ip_address_logging": true,
+          "user_agent_tracking": true
+        },
+        "csrf_protection": {
+          "state_tokens": true,
+          "expiration": "10 minutes"
+        }
+      },
+      "key_files": [
+        "orchestrator/src/services/auth.ts",
+        "orchestrator/src/middleware/auth.ts"
+      ]
+    },
+
+    "authorization": {
+      "status": "adequate",
+      "features": {
+        "platform_roles": ["user", "admin", "owner"],
+        "custom_role_definitions": true,
+        "per_endpoint_role_restrictions": true,
+        "anonymous_endpoint_support": true
+      },
+      "middleware": ["requireAuth", "optionalAuth", "requireAdmin", "requireOwner"],
+      "key_files": [
+        "orchestrator/src/middleware/auth.ts"
+      ]
+    },
+
+    "encryption": {
+      "status": "functional",
+      "features": {
+        "algorithm": "AES-256-CBC",
+        "random_iv": true,
+        "encrypted_data_types": [
+          "github_access_tokens",
+          "database_passwords",
+          "ssh_keys"
+        ]
+      },
+      "limitations": [
+        "No key derivation functions (Argon2, scrypt)",
+        "No Solana key derivation",
+        "Single encryption key for all data"
+      ],
+      "key_files": [
+        "orchestrator/src/utils/encryption.ts"
+      ]
+    },
+
+    "multi_tenancy": {
+      "status": "good",
+      "features": {
+        "user_level_isolation": true,
+        "project_level_isolation": true,
+        "database_per_project": true,
+        "port_separation": true,
+        "ownership_verification": true
+      },
+      "entity_tenant_config": {
+        "tenant_field_configurable": true,
+        "auto_tenant_filtering": true,
+        "tenant_jwt_claim_extraction": true
+      },
+      "key_files": [
+        "orchestrator/src/types/domain.ts"
+      ]
+    },
+
+    "audit_logging": {
+      "status": "partial",
+      "features": {
+        "platform_level_logging": true,
+        "tracked_fields": ["user_id", "action", "resource_type", "resource_id", "ip_address", "user_agent", "metadata"],
+        "entity_level_audit": true,
+        "old_new_value_tracking": true
+      },
+      "limitations": [
+        "No secret access logging",
+        "No read operation tracking for secrets"
+      ],
+      "key_files": [
+        "orchestrator/src/database/schema.sql"
+      ]
+    },
+
+    "database": {
+      "status": "strong",
+      "type": "PostgreSQL",
+      "features": {
+        "connection_pooling": true,
+        "transaction_support": true,
+        "optional_database_mode": true,
+        "jsonb_support": true
+      },
+      "tables": ["users", "projects", "deployments", "sessions", "subscriptions", "token_transactions", "audit_logs"],
+      "key_files": [
+        "orchestrator/src/database/db.ts",
+        "orchestrator/src/database/schema.sql"
+      ]
+    },
+
+    "api_layer": {
+      "status": "strong",
+      "type": "REST",
+      "framework": "Express.js",
+      "features": {
+        "bearer_token_auth": true,
+        "zod_validation": true,
+        "cors_configurable": true,
+        "error_handling": true
+      },
+      "key_files": [
+        "orchestrator/src/routes/"
+      ]
+    },
+
+    "infrastructure": {
+      "status": "production_ready",
+      "features": {
+        "docker_support": true,
+        "contabo_vps_deployment": true,
+        "redis_sessions": true,
+        "dynamic_port_assignment": true
+      }
+    }
+  },
+
+  "missing_for_jumper": {
+    "critical": [
+      {
+        "id": "solana_key_derivation",
+        "name": "Solana Key Derivation System",
+        "description": "Core security model using Solana keypairs derived from OAuth tokens for encryption/decryption",
+        "priority": "P0",
+        "effort": "high",
+        "dependencies": [],
+        "requirements": [
+          "BIP32/BIP44 HD wallet derivation",
+          "Solana keypair generation from OAuth + user entropy",
+          "Key rotation with mnemonic recovery",
+          "Client-side decryption capability",
+          "Key escrow for enterprise recovery"
+        ],
+        "suggested_packages": [
+          "@solana/web3.js",
+          "bip39",
+          "ed25519-hd-key",
+          "tweetnacl"
+        ],
+        "implementation_notes": "Mnemonic encrypted on backend, decrypted client-side using OAuth-derived key"
+      },
+      {
+        "id": "secrets_storage",
+        "name": "Generic Secrets Storage System",
+        "description": "Key-value encrypted storage for arbitrary secrets",
+        "priority": "P0",
+        "effort": "medium",
+        "dependencies": ["solana_key_derivation"],
+        "requirements": [
+          "Encrypted key-value store per profile",
+          "Secret metadata (type, description, tags)",
+          "Secret versioning with history",
+          "Bulk import/export (encrypted)",
+          "Secret value masking in API responses"
+        ],
+        "database_schema": {
+          "table": "secrets",
+          "columns": [
+            "id UUID PRIMARY KEY",
+            "profile_id UUID REFERENCES profiles(id)",
+            "key VARCHAR(255) NOT NULL",
+            "encrypted_value TEXT NOT NULL",
+            "value_nonce TEXT NOT NULL",
+            "version INTEGER DEFAULT 1",
+            "description TEXT",
+            "tags JSONB",
+            "created_at TIMESTAMPTZ",
+            "updated_at TIMESTAMPTZ",
+            "created_by UUID REFERENCES users(id)",
+            "updated_by UUID REFERENCES users(id)",
+            "UNIQUE(profile_id, key)"
+          ]
+        }
+      },
+      {
+        "id": "profiles_environments",
+        "name": "Profiles and Environments System",
+        "description": "Organize secrets into profiles (dev, staging, production) with inheritance",
+        "priority": "P0",
+        "effort": "medium",
+        "dependencies": ["secrets_storage"],
+        "requirements": [
+          "Profile CRUD within workspace",
+          "Environment hierarchy (dev inherits from base)",
+          "Profile-level access controls",
+          "Profile cloning/branching",
+          "Profile comparison/diff view"
+        ],
+        "database_schema": {
+          "table": "profiles",
+          "columns": [
+            "id UUID PRIMARY KEY",
+            "workspace_id UUID REFERENCES workspaces(id)",
+            "name VARCHAR(100) NOT NULL",
+            "environment VARCHAR(50)",
+            "parent_profile_id UUID REFERENCES profiles(id)",
+            "description TEXT",
+            "created_at TIMESTAMPTZ",
+            "updated_at TIMESTAMPTZ",
+            "UNIQUE(workspace_id, name)"
+          ]
+        }
+      }
+    ],
+
+    "high_priority": [
+      {
+        "id": "workspaces_teams",
+        "name": "Workspaces and Team Collaboration",
+        "description": "Multi-user workspaces with role-based secret access",
+        "priority": "P1",
+        "effort": "high",
+        "dependencies": [],
+        "requirements": [
+          "Workspace CRUD",
+          "Team member invitations",
+          "Workspace-level roles (admin, member, viewer)",
+          "Per-profile access permissions",
+          "Activity feed per workspace"
+        ],
+        "database_schema": {
+          "tables": [
+            {
+              "name": "workspaces",
+              "columns": [
+                "id UUID PRIMARY KEY",
+                "name VARCHAR(100) NOT NULL",
+                "slug VARCHAR(100) UNIQUE NOT NULL",
+                "owner_id UUID REFERENCES users(id)",
+                "subscription_id UUID REFERENCES subscriptions(id)",
+                "created_at TIMESTAMPTZ"
+              ]
+            },
+            {
+              "name": "workspace_members",
+              "columns": [
+                "id UUID PRIMARY KEY",
+                "workspace_id UUID REFERENCES workspaces(id)",
+                "user_id UUID REFERENCES users(id)",
+                "role VARCHAR(50) NOT NULL",
+                "invited_by UUID REFERENCES users(id)",
+                "joined_at TIMESTAMPTZ",
+                "UNIQUE(workspace_id, user_id)"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "secret_access_audit",
+        "name": "Secret Access Audit Logging",
+        "description": "Track every secret read/write with full attribution",
+        "priority": "P1",
+        "effort": "medium",
+        "dependencies": ["secrets_storage"],
+        "requirements": [
+          "Log every secret access (read, write, delete)",
+          "Track accessor identity (user, service token, API key)",
+          "Record access context (IP, user-agent, CLI version)",
+          "Retention policy configuration",
+          "Compliance export (SOC2, GDPR)"
+        ],
+        "database_schema": {
+          "table": "secret_access_logs",
+          "columns": [
+            "id UUID PRIMARY KEY",
+            "secret_id UUID REFERENCES secrets(id)",
+            "profile_id UUID REFERENCES profiles(id)",
+            "accessor_type VARCHAR(50)",
+            "accessor_id UUID",
+            "action VARCHAR(50)",
+            "ip_address INET",
+            "user_agent TEXT",
+            "cli_version VARCHAR(20)",
+            "accessed_at TIMESTAMPTZ DEFAULT NOW()"
+          ]
+        }
+      },
+      {
+        "id": "service_tokens",
+        "name": "Service Tokens for CI/CD",
+        "description": "Machine tokens for automated secret injection",
+        "priority": "P1",
+        "effort": "medium",
+        "dependencies": ["secrets_storage", "profiles_environments"],
+        "requirements": [
+          "Service token generation per profile",
+          "Token scopes (read-only, read-write)",
+          "Token expiration configuration",
+          "Token revocation",
+          "Rate limiting per token",
+          "Token usage analytics"
+        ],
+        "database_schema": {
+          "table": "service_tokens",
+          "columns": [
+            "id UUID PRIMARY KEY",
+            "profile_id UUID REFERENCES profiles(id)",
+            "name VARCHAR(100) NOT NULL",
+            "token_hash VARCHAR(255) NOT NULL",
+            "token_prefix VARCHAR(10) NOT NULL",
+            "scopes JSONB",
+            "expires_at TIMESTAMPTZ",
+            "last_used_at TIMESTAMPTZ",
+            "created_by UUID REFERENCES users(id)",
+            "created_at TIMESTAMPTZ"
+          ]
+        }
+      }
+    ],
+
+    "medium_priority": [
+      {
+        "id": "secret_rotation",
+        "name": "Automated Secret Rotation",
+        "description": "Scheduled and on-demand secret rotation with integrations",
+        "priority": "P2",
+        "effort": "high",
+        "dependencies": ["secrets_storage", "service_tokens"],
+        "requirements": [
+          "Rotation policies (frequency, trigger conditions)",
+          "Integration with cloud providers (AWS, GCP, Azure)",
+          "Database credential rotation",
+          "Rotation history and rollback",
+          "Notifications on rotation events"
+        ]
+      },
+      {
+        "id": "dynamic_secrets",
+        "name": "Dynamic Secrets Generation",
+        "description": "Generate temporary, scoped credentials on demand",
+        "priority": "P2",
+        "effort": "high",
+        "dependencies": ["secret_rotation"],
+        "requirements": [
+          "TTL-based credentials",
+          "Cloud provider integrations (AWS STS, etc.)",
+          "Database temporary user generation",
+          "Lease management and renewal",
+          "Audit trail for dynamic secrets"
+        ]
+      },
+      {
+        "id": "cli_tool",
+        "name": "Jumper CLI",
+        "description": "Command-line interface for secret management",
+        "priority": "P2",
+        "effort": "medium",
+        "dependencies": ["service_tokens"],
+        "requirements": [
+          "jumper login (OAuth flow)",
+          "jumper run <command> (inject secrets as env vars)",
+          "jumper secrets list/get/set",
+          "jumper profiles list/switch",
+          "Cross-platform (Windows, macOS, Linux)",
+          "Shell integrations (bash, zsh, PowerShell)"
+        ],
+        "suggested_tech": [
+          "Go or Rust for single binary distribution",
+          "OAuth device flow for CLI auth"
+        ]
+      },
+      {
+        "id": "integrations",
+        "name": "Platform Integrations",
+        "description": "Native integrations with popular platforms",
+        "priority": "P2",
+        "effort": "high",
+        "dependencies": ["cli_tool"],
+        "requirements": [
+          "GitHub Actions integration",
+          "Docker/Kubernetes secrets injection",
+          "Vercel/Netlify environment sync",
+          "AWS Secrets Manager sync",
+          "Terraform provider"
+        ]
+      }
+    ],
+
+    "lower_priority": [
+      {
+        "id": "secret_references",
+        "name": "Secret References and Interpolation",
+        "description": "Reference secrets within other secrets",
+        "priority": "P3",
+        "effort": "medium",
+        "dependencies": ["secrets_storage"],
+        "requirements": [
+          "Syntax: ${SECRET_NAME} or ${profile:SECRET_NAME}",
+          "Circular reference detection",
+          "Reference resolution at inject time"
+        ]
+      },
+      {
+        "id": "webhooks",
+        "name": "Webhook Notifications",
+        "description": "Notify external systems on secret changes",
+        "priority": "P3",
+        "effort": "low",
+        "dependencies": ["secrets_storage"],
+        "requirements": [
+          "Webhook configuration per workspace",
+          "Event types (secret.created, secret.updated, etc.)",
+          "Retry with exponential backoff",
+          "Webhook signing for verification"
+        ]
+      },
+      {
+        "id": "secret_scanning",
+        "name": "Secret Scanning and Leak Detection",
+        "description": "Detect accidentally committed secrets",
+        "priority": "P3",
+        "effort": "medium",
+        "dependencies": [],
+        "requirements": [
+          "GitHub integration for push scanning",
+          "Pattern matching for common secret formats",
+          "Alert notifications",
+          "Remediation workflow"
+        ]
+      }
+    ]
+  },
+
+  "api_endpoints_to_add": {
+    "authentication_extensions": [
+      "POST /auth/solana/derive - Derive Solana keypair from OAuth session",
+      "POST /auth/mnemonic/encrypt - Encrypt mnemonic for storage",
+      "POST /auth/mnemonic/decrypt - Decrypt mnemonic (client-side key required)"
+    ],
+    "workspaces": [
+      "POST /workspaces - Create workspace",
+      "GET /workspaces - List user's workspaces",
+      "GET /workspaces/:id - Get workspace details",
+      "PATCH /workspaces/:id - Update workspace",
+      "DELETE /workspaces/:id - Delete workspace",
+      "POST /workspaces/:id/members - Invite member",
+      "DELETE /workspaces/:id/members/:userId - Remove member",
+      "PATCH /workspaces/:id/members/:userId - Update member role"
+    ],
+    "profiles": [
+      "POST /workspaces/:id/profiles - Create profile",
+      "GET /workspaces/:id/profiles - List profiles",
+      "GET /profiles/:id - Get profile",
+      "PATCH /profiles/:id - Update profile",
+      "DELETE /profiles/:id - Delete profile",
+      "POST /profiles/:id/clone - Clone profile"
+    ],
+    "secrets": [
+      "POST /profiles/:id/secrets - Create secret",
+      "GET /profiles/:id/secrets - List secrets (values masked)",
+      "GET /profiles/:id/secrets/:key - Get secret (encrypted value)",
+      "PATCH /profiles/:id/secrets/:key - Update secret",
+      "DELETE /profiles/:id/secrets/:key - Delete secret",
+      "POST /profiles/:id/secrets/bulk - Bulk upsert",
+      "GET /profiles/:id/secrets/download - Export encrypted bundle"
+    ],
+    "service_tokens": [
+      "POST /profiles/:id/tokens - Create service token",
+      "GET /profiles/:id/tokens - List tokens",
+      "DELETE /tokens/:id - Revoke token",
+      "POST /tokens/:id/regenerate - Regenerate token"
+    ],
+    "audit": [
+      "GET /workspaces/:id/audit - Workspace audit log",
+      "GET /profiles/:id/audit - Profile audit log",
+      "GET /secrets/:id/audit - Secret access history"
+    ]
+  },
+
+  "database_migrations_required": [
+    {
+      "order": 1,
+      "name": "create_workspaces_table",
+      "description": "Workspaces for team collaboration"
+    },
+    {
+      "order": 2,
+      "name": "create_workspace_members_table",
+      "description": "Workspace membership and roles"
+    },
+    {
+      "order": 3,
+      "name": "create_profiles_table",
+      "description": "Secret profiles/environments"
+    },
+    {
+      "order": 4,
+      "name": "create_secrets_table",
+      "description": "Encrypted secrets storage"
+    },
+    {
+      "order": 5,
+      "name": "create_secret_versions_table",
+      "description": "Secret version history"
+    },
+    {
+      "order": 6,
+      "name": "create_service_tokens_table",
+      "description": "Machine tokens for CI/CD"
+    },
+    {
+      "order": 7,
+      "name": "create_secret_access_logs_table",
+      "description": "Secret access audit trail"
+    },
+    {
+      "order": 8,
+      "name": "create_user_mnemonics_table",
+      "description": "Encrypted Solana mnemonics per user"
+    }
+  ],
+
+  "architecture_recommendations": {
+    "encryption_layer": {
+      "description": "New encryption architecture for Solana-based secret protection",
+      "components": [
+        {
+          "name": "SolanaKeyService",
+          "responsibility": "Derive keypairs from OAuth + entropy, manage key rotation",
+          "location": "orchestrator/src/services/solanaKey.ts"
+        },
+        {
+          "name": "MnemonicService",
+          "responsibility": "Generate, encrypt, decrypt mnemonics",
+          "location": "orchestrator/src/services/mnemonic.ts"
+        },
+        {
+          "name": "SecretEncryptionService",
+          "responsibility": "Encrypt/decrypt secret values using derived keys",
+          "location": "orchestrator/src/services/secretEncryption.ts"
+        }
+      ],
+      "flow": [
+        "1. User OAuth login -> receive OAuth token",
+        "2. Derive encryption seed from OAuth token + user salt",
+        "3. Generate/retrieve mnemonic, encrypt with derived seed",
+        "4. On secret access: decrypt mnemonic -> derive secret-specific key -> decrypt secret"
+      ]
+    },
+    "file_structure": {
+      "new_directories": [
+        "orchestrator/src/services/secrets/",
+        "orchestrator/src/services/solana/",
+        "orchestrator/src/routes/workspaces/",
+        "orchestrator/src/routes/profiles/",
+        "orchestrator/src/routes/secrets/"
+      ],
+      "new_files": [
+        "orchestrator/src/services/secrets/secretsService.ts",
+        "orchestrator/src/services/secrets/secretVersionService.ts",
+        "orchestrator/src/services/solana/keyDerivation.ts",
+        "orchestrator/src/services/solana/mnemonicService.ts",
+        "orchestrator/src/routes/workspaces/index.ts",
+        "orchestrator/src/routes/profiles/index.ts",
+        "orchestrator/src/routes/secrets/index.ts",
+        "orchestrator/src/routes/tokens/index.ts"
+      ]
+    }
+  },
+
+  "pricing_constraints": {
+    "plan": "$19.99/month",
+    "limits": {
+      "seats": "unlimited",
+      "profiles": 100,
+      "secrets": 1000
+    },
+    "enforcement_points": [
+      "profiles table count per workspace",
+      "secrets table count per workspace",
+      "no seat limits needed in workspace_members"
+    ]
+  },
+
+  "integration_with_db_editor": {
+    "discount_offer": "50% off Jumper for db_editor users",
+    "integration_points": [
+      "db_editor projects can select Jumper profile for secrets",
+      "Inject Jumper secrets into generated .NET app at build time",
+      "Sync project environment variables from Jumper profile"
+    ],
+    "required_changes_to_db_editor": [
+      "Add jumper_profile_id to projects table",
+      "Add Jumper integration UI in project settings",
+      "Modify code generation to pull secrets from Jumper at runtime"
+    ]
+  },
+
+  "implementation_order": [
+    {
+      "phase": 1,
+      "name": "Foundation",
+      "items": ["solana_key_derivation", "secrets_storage", "profiles_environments"],
+      "description": "Core security model and secret storage"
+    },
+    {
+      "phase": 2,
+      "name": "Collaboration",
+      "items": ["workspaces_teams", "secret_access_audit", "service_tokens"],
+      "description": "Team features and CI/CD support"
+    },
+    {
+      "phase": 3,
+      "name": "Developer Experience",
+      "items": ["cli_tool", "integrations"],
+      "description": "CLI and platform integrations"
+    },
+    {
+      "phase": 4,
+      "name": "Enterprise",
+      "items": ["secret_rotation", "dynamic_secrets", "secret_scanning"],
+      "description": "Advanced enterprise features"
+    }
+  ],
+
+  "summary": {
+    "db_editor_readiness": "70%",
+    "existing_strengths": [
+      "OAuth + JWT authentication is production-ready",
+      "AES-256-CBC encryption infrastructure exists",
+      "Multi-tenancy patterns are established",
+      "Audit logging framework is in place",
+      "PostgreSQL with JSONB provides flexibility"
+    ],
+    "critical_gaps": [
+      "Solana key derivation (core differentiator)",
+      "Generic secrets storage system",
+      "Workspaces/team collaboration",
+      "Profile/environment management"
+    ],
+    "recommendation": "db_editor provides a solid foundation. Focus implementation on the Solana key derivation layer first as it's the core security differentiator. Then build the secrets/profiles/workspaces layer on top of existing db_editor patterns."
+  }
+}

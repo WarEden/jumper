@@ -1,0 +1,624 @@
+{
+  "design_metadata": {
+    "document": "db_editor Plugin System Architecture",
+    "version": "1.0",
+    "created": "2025-12-06",
+    "purpose": "Design a plugin system for db_editor that enables Jumper as the first plugin"
+  },
+
+  "design_principles": [
+    "Plugins are first-class citizens, not afterthoughts",
+    "Zero modification to core db_editor code when adding plugins",
+    "Plugins can extend both backend (orchestrator) and frontend (studio)",
+    "Plugins are isolated but can communicate through defined interfaces",
+    "Plugin lifecycle is managed centrally",
+    "Plugins can be enabled/disabled per workspace or globally"
+  ],
+
+  "plugin_manifest": {
+    "description": "Every plugin must have a manifest.json in its root directory",
+    "schema": {
+      "id": "string - unique identifier (e.g., 'jumper', 'analytics', 'monitoring')",
+      "name": "string - display name",
+      "version": "string - semver",
+      "description": "string - short description",
+      "author": {
+        "name": "string",
+        "email": "string",
+        "url": "string"
+      },
+      "repository": "string - git URL",
+      "license": "string",
+      "engines": {
+        "db_editor": "string - semver range (e.g., '>=1.0.0')"
+      },
+      "entrypoints": {
+        "orchestrator": "string - path to backend entry (e.g., './dist/orchestrator/index.js')",
+        "studio": "string - path to frontend entry (e.g., './dist/studio/index.js')"
+      },
+      "permissions": [
+        "database:read",
+        "database:write",
+        "projects:read",
+        "projects:write",
+        "users:read",
+        "secrets:manage",
+        "settings:extend"
+      ],
+      "settings": {
+        "schema": "Zod schema for plugin-specific settings",
+        "defaults": "object - default values"
+      },
+      "dependencies": {
+        "plugins": ["array of plugin IDs this plugin depends on"],
+        "npm": "object - npm dependencies to install"
+      }
+    },
+    "example_jumper_manifest": {
+      "id": "jumper",
+      "name": "Jumper Secrets Manager",
+      "version": "1.0.0",
+      "description": "Enterprise-grade secrets management with Solana key derivation",
+      "author": {
+        "name": "Jumper",
+        "email": "support@jumper.dev",
+        "url": "https://jumper.dev"
+      },
+      "engines": {
+        "db_editor": ">=1.0.0"
+      },
+      "entrypoints": {
+        "orchestrator": "./dist/orchestrator/index.js",
+        "studio": "./dist/studio/index.js"
+      },
+      "permissions": [
+        "database:read",
+        "database:write",
+        "projects:read",
+        "projects:write",
+        "users:read",
+        "secrets:manage",
+        "settings:extend"
+      ],
+      "settings": {
+        "defaults": {
+          "enabled": true,
+          "defaultEnvironment": "development"
+        }
+      }
+    }
+  },
+
+  "plugin_interface": {
+    "orchestrator": {
+      "description": "Backend plugin interface - TypeScript",
+      "interface": {
+        "metadata": {
+          "id": "string",
+          "name": "string",
+          "version": "string"
+        },
+        "lifecycle": {
+          "onLoad": "(context: PluginContext) => Promise<void>",
+          "onUnload": "() => Promise<void>",
+          "onEnable": "(workspaceId?: string) => Promise<void>",
+          "onDisable": "(workspaceId?: string) => Promise<void>"
+        },
+        "hooks": {
+          "app": {
+            "onInit": "(app: Express.Application, context: PluginContext) => void",
+            "onMiddleware": "(app: Express.Application) => void",
+            "onRoutes": "(app: Express.Application) => void",
+            "onError": "(error: Error, req: Request, res: Response) => boolean"
+          },
+          "auth": {
+            "onLogin": "(user: User, provider: string) => Promise<void>",
+            "onLogout": "(user: User) => Promise<void>",
+            "onTokenRefresh": "(user: User) => Promise<void>",
+            "extendJwtPayload": "(payload: JWTPayload, user: User) => JWTPayload"
+          },
+          "project": {
+            "onCreate": "(project: DomainModel, userId: string) => Promise<void>",
+            "onUpdate": "(project: DomainModel, userId: string) => Promise<void>",
+            "onDelete": "(projectId: string, userId: string) => Promise<void>",
+            "onCompile": "(project: DomainModel, files: Map<string, string>) => Promise<Map<string, string>>",
+            "onMigrate": "(projectId: string, userId: string) => Promise<void>",
+            "onStart": "(projectId: string, userId: string) => Promise<void>",
+            "onStop": "(projectId: string, userId: string) => Promise<void>"
+          },
+          "entity": {
+            "onDefine": "(entity: EntityModel) => EntityModel",
+            "onGenerate": "(entity: EntityModel, code: string) => string"
+          },
+          "settings": {
+            "extendSchema": "() => z.ZodSchema",
+            "onSettingsChange": "(settings: any, projectId: string) => Promise<void>"
+          }
+        },
+        "routes": {
+          "prefix": "string - URL prefix (e.g., '/plugins/jumper')",
+          "router": "Express.Router"
+        },
+        "database": {
+          "migrations": "Migration[] - plugin database migrations",
+          "seeders": "Seeder[] - plugin data seeders"
+        },
+        "services": {
+          "exports": "Record<string, any> - services exposed to other plugins"
+        }
+      }
+    },
+    "studio": {
+      "description": "Frontend plugin interface - React/TypeScript",
+      "interface": {
+        "metadata": {
+          "id": "string",
+          "name": "string",
+          "version": "string"
+        },
+        "components": {
+          "projectSettings": "React.ComponentType<ProjectSettingsProps> | null",
+          "projectToolbar": "React.ComponentType<ProjectToolbarProps> | null",
+          "entityExtensions": "React.ComponentType<EntityExtensionProps>[] | null",
+          "sidebar": "React.ComponentType<SidebarProps> | null",
+          "modals": "Record<string, React.ComponentType<any>>",
+          "pages": "Record<string, React.ComponentType<any>>"
+        },
+        "routes": [
+          {
+            "path": "string - route path (e.g., '/secrets')",
+            "component": "React.ComponentType",
+            "layout": "'default' | 'full' | 'none'",
+            "auth": "boolean - requires authentication"
+          }
+        ],
+        "navigation": [
+          {
+            "label": "string",
+            "icon": "React.ComponentType | string",
+            "path": "string",
+            "position": "'top' | 'bottom'",
+            "badge": "() => number | null"
+          }
+        ],
+        "hooks": {
+          "usePluginState": "() => PluginState",
+          "usePluginActions": "() => PluginActions"
+        },
+        "providers": "React.ComponentType<{ children: React.ReactNode }>[]"
+      }
+    }
+  },
+
+  "plugin_context": {
+    "description": "Context object passed to plugins providing access to core functionality",
+    "interface": {
+      "db": {
+        "query": "(sql: string, params?: any[]) => Promise<any[]>",
+        "queryOne": "(sql: string, params?: any[]) => Promise<any | null>",
+        "withTransaction": "(callback: (client) => Promise<T>) => Promise<T>"
+      },
+      "storage": {
+        "saveProject": "(project: DomainModel) => Promise<void>",
+        "loadProject": "(projectId: string, userId: string) => Promise<DomainModel | null>",
+        "listProjects": "(userId: string) => Promise<DomainModel[]>"
+      },
+      "auth": {
+        "getCurrentUser": "(req: Request) => User | null",
+        "verifyToken": "(token: string) => JWTPayload | null",
+        "requireAuth": "Express.RequestHandler",
+        "requireRole": "(roles: string[]) => Express.RequestHandler"
+      },
+      "config": {
+        "get": "(key: string) => any",
+        "set": "(key: string, value: any) => void",
+        "getPluginSettings": "(pluginId: string, projectId?: string) => any"
+      },
+      "events": {
+        "emit": "(event: string, data: any) => void",
+        "on": "(event: string, handler: (data: any) => void) => void",
+        "off": "(event: string, handler: (data: any) => void) => void"
+      },
+      "logger": {
+        "info": "(message: string, meta?: any) => void",
+        "warn": "(message: string, meta?: any) => void",
+        "error": "(message: string, meta?: any) => void",
+        "debug": "(message: string, meta?: any) => void"
+      },
+      "plugins": {
+        "get": "(pluginId: string) => Plugin | null",
+        "getService": "(pluginId: string, serviceName: string) => any",
+        "isEnabled": "(pluginId: string, workspaceId?: string) => boolean"
+      }
+    }
+  },
+
+  "plugin_loader": {
+    "description": "System for discovering, loading, and managing plugins",
+    "locations": [
+      "Built-in: orchestrator/src/plugins/",
+      "User plugins: data/plugins/",
+      "NPM packages: node_modules/@db-editor-plugins/*"
+    ],
+    "loading_sequence": [
+      "1. Scan plugin directories for manifest.json files",
+      "2. Validate manifests against schema",
+      "3. Check engine compatibility (db_editor version)",
+      "4. Resolve plugin dependencies (topological sort)",
+      "5. Load plugins in dependency order",
+      "6. Call onLoad() lifecycle hook for each plugin",
+      "7. Register routes, middleware, components",
+      "8. Run database migrations if needed",
+      "9. Emit 'plugins:loaded' event"
+    ],
+    "file_structure": {
+      "orchestrator_loader": "orchestrator/src/core/pluginLoader.ts",
+      "studio_loader": "studio/src/lib/pluginLoader.ts",
+      "shared_types": "shared/types/plugin.ts"
+    }
+  },
+
+  "database_schema_for_plugins": {
+    "tables": [
+      {
+        "name": "plugins",
+        "columns": [
+          "id VARCHAR(100) PRIMARY KEY",
+          "name VARCHAR(255) NOT NULL",
+          "version VARCHAR(50) NOT NULL",
+          "description TEXT",
+          "author JSONB",
+          "permissions JSONB",
+          "settings_schema JSONB",
+          "is_builtin BOOLEAN DEFAULT false",
+          "installed_at TIMESTAMPTZ DEFAULT NOW()",
+          "updated_at TIMESTAMPTZ DEFAULT NOW()"
+        ]
+      },
+      {
+        "name": "plugin_installations",
+        "columns": [
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()",
+          "plugin_id VARCHAR(100) REFERENCES plugins(id)",
+          "workspace_id UUID REFERENCES workspaces(id)",
+          "enabled BOOLEAN DEFAULT true",
+          "settings JSONB",
+          "installed_by UUID REFERENCES users(id)",
+          "installed_at TIMESTAMPTZ DEFAULT NOW()",
+          "UNIQUE(plugin_id, workspace_id)"
+        ],
+        "notes": "workspace_id NULL means global installation"
+      },
+      {
+        "name": "plugin_migrations",
+        "columns": [
+          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()",
+          "plugin_id VARCHAR(100) REFERENCES plugins(id)",
+          "migration_name VARCHAR(255) NOT NULL",
+          "batch INTEGER NOT NULL",
+          "executed_at TIMESTAMPTZ DEFAULT NOW()",
+          "UNIQUE(plugin_id, migration_name)"
+        ]
+      }
+    ]
+  },
+
+  "api_endpoints_for_plugin_management": {
+    "admin_only": [
+      "GET /admin/plugins - List all installed plugins",
+      "POST /admin/plugins - Install plugin from NPM or path",
+      "DELETE /admin/plugins/:id - Uninstall plugin",
+      "POST /admin/plugins/:id/enable - Enable plugin globally",
+      "POST /admin/plugins/:id/disable - Disable plugin globally",
+      "GET /admin/plugins/:id/settings - Get plugin settings schema",
+      "PATCH /admin/plugins/:id/settings - Update global plugin settings"
+    ],
+    "workspace_scoped": [
+      "GET /workspaces/:id/plugins - List plugins for workspace",
+      "POST /workspaces/:id/plugins/:pluginId/enable - Enable for workspace",
+      "POST /workspaces/:id/plugins/:pluginId/disable - Disable for workspace",
+      "GET /workspaces/:id/plugins/:pluginId/settings - Get workspace plugin settings",
+      "PATCH /workspaces/:id/plugins/:pluginId/settings - Update workspace plugin settings"
+    ]
+  },
+
+  "event_system": {
+    "description": "Pub/sub event system for inter-plugin communication",
+    "core_events": [
+      "app:init",
+      "app:ready",
+      "app:shutdown",
+      "user:login",
+      "user:logout",
+      "project:created",
+      "project:updated",
+      "project:deleted",
+      "project:compiled",
+      "project:started",
+      "project:stopped",
+      "entity:created",
+      "entity:updated",
+      "entity:deleted",
+      "plugin:loaded",
+      "plugin:unloaded",
+      "plugin:enabled",
+      "plugin:disabled"
+    ],
+    "custom_events": "Plugins can emit custom events with 'plugin:<pluginId>:<eventName>' pattern"
+  },
+
+  "jumper_plugin_implementation": {
+    "description": "How Jumper would be implemented as a plugin",
+    "structure": {
+      "plugins/jumper/": {
+        "manifest.json": "Plugin manifest",
+        "orchestrator/": {
+          "index.ts": "Main entry point",
+          "routes/": {
+            "workspaces.ts": "Workspace management routes",
+            "profiles.ts": "Profile/environment routes",
+            "secrets.ts": "Secret CRUD routes",
+            "tokens.ts": "Service token routes"
+          },
+          "services/": {
+            "solanaKeyService.ts": "Solana key derivation",
+            "mnemonicService.ts": "Mnemonic encryption/decryption",
+            "secretsService.ts": "Secret storage and retrieval",
+            "auditService.ts": "Access logging"
+          },
+          "migrations/": {
+            "001_create_workspaces.ts": "Workspaces table",
+            "002_create_profiles.ts": "Profiles table",
+            "003_create_secrets.ts": "Secrets table",
+            "004_create_service_tokens.ts": "Service tokens table",
+            "005_create_audit_logs.ts": "Secret access logs"
+          }
+        },
+        "studio/": {
+          "index.ts": "Frontend entry point",
+          "components/": {
+            "SecretsPanel.tsx": "Main secrets UI",
+            "ProfileSelector.tsx": "Environment selector",
+            "SecretEditor.tsx": "Individual secret editor",
+            "ServiceTokenManager.tsx": "Token management"
+          },
+          "pages/": {
+            "SecretsPage.tsx": "Full-page secrets view",
+            "WorkspacesPage.tsx": "Workspace management"
+          },
+          "hooks/": {
+            "useSecrets.ts": "Secrets data hook",
+            "useProfiles.ts": "Profiles data hook"
+          }
+        }
+      }
+    },
+    "hooks_used": {
+      "onInit": "Register Jumper routes under /plugins/jumper/*",
+      "onLogin": "Initialize or load user's Solana keypair",
+      "onCompile": "Inject secrets as environment variables in generated code",
+      "onStart": "Ensure secrets are available before app starts",
+      "extendSchema": "Add jumperProfile field to project settings"
+    },
+    "services_exposed": {
+      "getSecrets": "(profileId: string) => Promise<Record<string, string>>",
+      "getSecret": "(profileId: string, key: string) => Promise<string | null>",
+      "validateServiceToken": "(token: string) => Promise<{ valid: boolean; profileId?: string }>"
+    },
+    "integration_with_code_generation": {
+      "description": "How Jumper injects secrets into generated projects",
+      "approach": "Runtime injection via environment variables",
+      "implementation": [
+        "1. Project settings include jumperProfileId",
+        "2. On compile, Jumper hook adds Jumper SDK to generated .csproj",
+        "3. On app start, Jumper fetches secrets for the profile",
+        "4. Secrets are injected as environment variables to the process",
+        "5. Generated app reads from environment (standard 12-factor pattern)"
+      ],
+      "code_injection": {
+        "csproj_addition": "<PackageReference Include=\"Jumper.SDK\" Version=\"1.0.0\" />",
+        "program_cs_addition": "builder.Configuration.AddJumperSecrets(profileId);",
+        "appsettings_addition": "{ \"Jumper\": { \"ProfileId\": \"{{profileId}}\", \"ServiceToken\": \"{{token}}\" } }"
+      }
+    }
+  },
+
+  "studio_plugin_loading": {
+    "description": "How plugins are loaded in the Next.js frontend",
+    "approach": "Dynamic imports with React.lazy",
+    "implementation": {
+      "plugin_registry": {
+        "location": "studio/src/lib/pluginRegistry.ts",
+        "code_pattern": "const plugins = new Map<string, LazyPlugin>();"
+      },
+      "lazy_loading": {
+        "description": "Plugins are loaded on-demand when their routes/components are accessed",
+        "pattern": "const JumperPlugin = React.lazy(() => import('@db-editor-plugins/jumper/studio'));"
+      },
+      "provider_composition": {
+        "description": "Plugin providers wrap the app",
+        "pattern": "plugins.reduce((children, plugin) => <plugin.Provider>{children}</plugin.Provider>, <App />)"
+      },
+      "navigation_injection": {
+        "description": "Plugins can add items to navigation",
+        "location": "studio/src/components/Sidebar.tsx",
+        "pattern": "const pluginNavItems = plugins.flatMap(p => p.navigation || []);"
+      }
+    }
+  },
+
+  "security_considerations": {
+    "permission_system": {
+      "description": "Plugins must declare required permissions in manifest",
+      "enforcement": [
+        "Plugin context only exposes APIs matching declared permissions",
+        "Unauthorized API calls throw PluginPermissionError",
+        "Permissions are displayed to user during installation"
+      ]
+    },
+    "isolation": {
+      "database": "Plugin tables are prefixed with plugin_<id>_",
+      "routes": "Plugin routes are under /plugins/<id>/",
+      "storage": "Plugin files in data/plugins/<id>/",
+      "settings": "Plugin settings namespaced by plugin ID"
+    },
+    "sandbox": {
+      "description": "Plugins run in the same process but with limited context",
+      "future": "Consider worker threads or separate processes for untrusted plugins"
+    }
+  },
+
+  "implementation_phases": {
+    "phase_1": {
+      "name": "Core Plugin Infrastructure",
+      "tasks": [
+        "Create shared plugin types (shared/types/plugin.ts)",
+        "Implement plugin manifest schema validation",
+        "Create plugin loader for orchestrator",
+        "Create plugin context with core APIs",
+        "Add plugin database tables",
+        "Add plugin management API endpoints",
+        "Create basic plugin CLI commands (db-editor plugin install/uninstall/list)"
+      ],
+      "files_to_create": [
+        "orchestrator/src/core/pluginLoader.ts",
+        "orchestrator/src/core/pluginContext.ts",
+        "orchestrator/src/core/pluginRegistry.ts",
+        "orchestrator/src/types/plugin.ts",
+        "orchestrator/src/routes/plugins.ts",
+        "orchestrator/src/database/migrations/xxx_create_plugin_tables.sql"
+      ]
+    },
+    "phase_2": {
+      "name": "Hook System & Events",
+      "tasks": [
+        "Implement hook registration and execution",
+        "Add hooks to existing project lifecycle",
+        "Implement event emitter for plugins",
+        "Add auth hooks (onLogin, onLogout, etc.)",
+        "Add code generation hooks"
+      ],
+      "files_to_modify": [
+        "orchestrator/src/services/runtime.ts - add compile/start/stop hooks",
+        "orchestrator/src/services/storage.ts - add project lifecycle hooks",
+        "orchestrator/src/routes/auth.ts - add auth hooks",
+        "orchestrator/src/generators/index.ts - add generation hooks"
+      ]
+    },
+    "phase_3": {
+      "name": "Studio Plugin Support",
+      "tasks": [
+        "Create frontend plugin loader",
+        "Implement component registry",
+        "Add plugin route injection",
+        "Create plugin settings UI",
+        "Add navigation injection",
+        "Implement plugin provider composition"
+      ],
+      "files_to_create": [
+        "studio/src/lib/pluginLoader.ts",
+        "studio/src/lib/pluginRegistry.ts",
+        "studio/src/components/PluginProvider.tsx",
+        "studio/src/app/plugins/[pluginId]/page.tsx"
+      ]
+    },
+    "phase_4": {
+      "name": "Jumper Plugin",
+      "tasks": [
+        "Create Jumper plugin structure",
+        "Implement Solana key derivation service",
+        "Implement secrets storage",
+        "Create Jumper API routes",
+        "Build Jumper Studio components",
+        "Integrate with code generation",
+        "Add Jumper to project settings"
+      ],
+      "creates": "plugins/jumper/ directory structure"
+    }
+  },
+
+  "cli_commands": {
+    "description": "CLI commands for plugin management",
+    "commands": [
+      {
+        "command": "db-editor plugin list",
+        "description": "List installed plugins"
+      },
+      {
+        "command": "db-editor plugin install <source>",
+        "description": "Install plugin from npm, git, or local path"
+      },
+      {
+        "command": "db-editor plugin uninstall <id>",
+        "description": "Uninstall a plugin"
+      },
+      {
+        "command": "db-editor plugin enable <id>",
+        "description": "Enable a plugin globally"
+      },
+      {
+        "command": "db-editor plugin disable <id>",
+        "description": "Disable a plugin globally"
+      },
+      {
+        "command": "db-editor plugin create <id>",
+        "description": "Scaffold a new plugin"
+      },
+      {
+        "command": "db-editor plugin dev <id>",
+        "description": "Run plugin in development mode with hot reload"
+      }
+    ]
+  },
+
+  "future_plugin_ideas": {
+    "description": "Other plugins that could be built on this system",
+    "ideas": [
+      {
+        "id": "analytics",
+        "name": "Analytics Dashboard",
+        "description": "Visualize entity analytics events with charts and dashboards"
+      },
+      {
+        "id": "monitoring",
+        "name": "Application Monitoring",
+        "description": "APM, error tracking, and alerting for generated apps"
+      },
+      {
+        "id": "backup",
+        "name": "Automated Backups",
+        "description": "Scheduled backups to S3, GCS, or other storage"
+      },
+      {
+        "id": "teams",
+        "name": "Team Collaboration",
+        "description": "Real-time collaboration, comments, and review workflows"
+      },
+      {
+        "id": "ai-assist",
+        "name": "AI Assistant",
+        "description": "AI-powered entity suggestions, query optimization, and code review"
+      },
+      {
+        "id": "audit",
+        "name": "Compliance & Audit",
+        "description": "SOC2, HIPAA, GDPR compliance tracking and reporting"
+      }
+    ]
+  },
+
+  "summary": {
+    "approach": "Modular plugin architecture with hooks, events, and isolated contexts",
+    "key_features": [
+      "Manifest-based plugin definition",
+      "Lifecycle hooks for backend operations",
+      "Component registry for frontend extensions",
+      "Event system for inter-plugin communication",
+      "Permission-based security model",
+      "Database migration support per plugin",
+      "CLI tooling for plugin management"
+    ],
+    "jumper_as_first_plugin": "Validates the architecture while adding immediate value",
+    "extensibility": "Same patterns enable future plugins (analytics, monitoring, teams, etc.)"
+  }
+}
